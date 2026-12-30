@@ -6,7 +6,7 @@
 
 import { join } from "node:path"
 import PDFDocument from "pdfkit"
-import { coverGeometry, SAFE_MARGIN_MM, type CoverGeometry } from "./print-guide"
+import { coverGeometry, SAFE_MARGIN_MM, type CoverGeometry, type CoverMargins } from "./print-guide"
 
 const mmToPt = (mm: number) => mm / (25.4 / 72)
 
@@ -94,12 +94,12 @@ function fitFontSize(
 
 export async function renderCover(
   size: { coverWidthMm: number; coverHeightMm: number; spineWidthMm: number },
-  bleedMm: number,
+  margins: CoverMargins,
   opts: CoverOptions,
   fontDir = process.cwd(),
 ): Promise<CoverResult> {
   const notes: string[] = []
-  const g: CoverGeometry = coverGeometry(size, bleedMm)
+  const g: CoverGeometry = coverGeometry(size, margins)
   const theme = COVER_THEMES[opts.theme]
 
   const W = mmToPt(g.totalWidthMm)
@@ -109,8 +109,9 @@ export async function renderCover(
   const spine = mmToPt(g.spineWidthMm)
   const safe = mmToPt(g.bleedMm + SAFE_MARGIN_MM)
 
-  const spineX = bleed + panel
-  const frontX = spineX + spine
+  const hinge = mmToPt(g.hingeMm)
+  const spineX = bleed + panel + hinge
+  const frontX = spineX + spine + hinge
 
   const regular = join(fontDir, FONT_REGULAR)
   const bold = join(fontDir, FONT_BOLD)
@@ -135,13 +136,15 @@ export async function renderCover(
   const usePhoto = opts.theme === "photo" && opts.image
   if (usePhoto) {
     try {
+      const photoX = frontX - hinge
+      const photoW = hinge + panel + bleed
       // 앞표지 전면을 덮도록 배치. cover 옵션이 비율을 유지하며 잘라 채운다.
       doc.save()
-      doc.rect(frontX, 0, panel + bleed, H).clip()
-      doc.image(opts.image!, frontX, 0, { cover: [panel + bleed, H], align: "center", valign: "center" })
+      doc.rect(photoX, 0, photoW, H).clip()
+      doc.image(opts.image!, photoX, 0, { cover: [photoW, H], align: "center", valign: "center" })
       doc.restore()
       // 제목 가독성을 위해 하단에 어두운 그라데이션 대용 밴드를 깐다.
-      doc.rect(frontX, H * 0.52, panel + bleed, H * 0.48).fillOpacity(0.55).fill("#000000")
+      doc.rect(photoX, H * 0.52, photoW, H * 0.48).fillOpacity(0.55).fill("#000000")
       doc.fillOpacity(1)
     } catch {
       if (opts.strictImage) throw new Error("표지 이미지를 읽지 못했습니다. JPG·PNG 파일을 확인해주세요.")

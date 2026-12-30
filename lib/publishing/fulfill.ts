@@ -79,7 +79,7 @@ export async function fulfillOrder(order: Order, project: Project): Promise<Fulf
   if (project.cover_image_path) {
     coverImage = await getManuscript(project.cover_image_path)
   }
-  const cover = await renderCover(size, spec.bleedMm, {
+  const cover = await renderCover(size, spec, {
     title: project.title,
     authorName: project.author_name,
     publisher: "생각을나누다",

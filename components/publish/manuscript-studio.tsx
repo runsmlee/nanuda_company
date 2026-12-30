@@ -191,6 +191,36 @@ function payError(
 
 // ── 본체 ─────────────────────────────────────────────────────────────────
 
+const MAX_COVER_BYTES = 1024 * 1024 // 주문 접수가 받는 표지 사진 크기
+
+/** 휴대폰 사진은 대개 주문 한도보다 크다. 고를 때 줄여야 결제 직전에 거절되지 않는다. */
+async function fitCoverImage(file: File): Promise<File> {
+  if (file.size <= MAX_COVER_BYTES) return file
+  const bitmap = await createImageBitmap(file)
+  try {
+    for (const maxSide of [3000, 2400, 2000, 1600]) {
+      const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
+      const canvas = document.createElement("canvas")
+      canvas.width = Math.round(bitmap.width * scale)
+      canvas.height = Math.round(bitmap.height * scale)
+      const context = canvas.getContext("2d")
+      if (!context) break
+      context.fillStyle = "#ffffff" // 투명 PNG가 검게 바뀌지 않도록
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      for (const quality of [0.9, 0.8]) {
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality))
+        if (blob && blob.size <= MAX_COVER_BYTES) {
+          return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg", lastModified: file.lastModified })
+        }
+      }
+    }
+  } finally {
+    bitmap.close()
+  }
+  throw new Error("cover image too large")
+}
+
 export function ManuscriptStudio({ specs }: { specs: WizardSpec[] }) {
   const featured = specs.find((s) => s.bookSpecUid === "PHOTOBOOK_A5_SC") ?? specs[0]
 
@@ -205,7 +235,7 @@ export function ManuscriptStudio({ specs }: { specs: WizardSpec[] }) {
   const [error, setError] = useState<string | null>(null)
   const [errorField, setErrorField] = useState<string | null>(null)
   const [orderUrl, setOrderUrl] = useState<string | null>(null)
-  const [confirmedCheckout, setConfirmedCheckout] = useState<{ url: string; price: number; fingerprint: string; usdMinor?: number; rateDate?: string } | null>(null)
+  const [confirmedCheckout, setConfirmedCheckout] = useState<{ url: string; price: number; fingerprint: string; usdMinor?: number; rateDate?: string; expiresAt?: string } | null>(null)
   const errorRef = useRef<HTMLDivElement>(null)
   const checkoutRunning = useRef(false)
   const currentCheckoutFingerprint = useRef("")
@@ -441,12 +471,13 @@ export function ManuscriptStudio({ specs }: { specs: WizardSpec[] }) {
     form.set("address1", shipping.address1)
     form.set("address2", shipping.address2)
     form.set("shippingMemo", shipping.memo)
-    if (coverImage) form.set("coverImage", coverImage)
+    if (theme === "photo" && coverImage) form.set("coverImage", coverImage)
     form.set("acknowledgeOrderTerms", "true")
 
     try {
       const fingerprint = checkoutFingerprint
-      if (confirmedCheckout?.fingerprint === fingerprint) {
+      if (confirmedCheckout?.fingerprint === fingerprint
+        && !(confirmedCheckout.expiresAt && Date.parse(confirmedCheckout.expiresAt) <= Date.now())) {
         window.location.href = confirmedCheckout.url
         return
       }
@@ -460,7 +491,10 @@ export function ManuscriptStudio({ specs }: { specs: WizardSpec[] }) {
         setOrderUrl(data.orderUrl)
         sessionStorage.setItem("publishing-last-order", data.orderUrl)
       }
-      if (data.restart) sessionStorage.removeItem("publishing-attempt")
+      if (data.restart) {
+        sessionStorage.removeItem("publishing-attempt")
+        setConfirmedCheckout(null)
+      }
       if (!res.ok || !data.checkoutUrl) {
         setError(data.error ?? "결제 페이지를 만들지 못했습니다.")
         return
@@ -475,11 +509,11 @@ export function ManuscriptStudio({ specs }: { specs: WizardSpec[] }) {
           return
         }
         setConfirmedCheckout({ url: data.checkoutUrl, price: data.priceKrw, fingerprint,
-          usdMinor: data.totalMinor, rateDate: data.exchangeRateDate })
+          usdMinor: data.totalMinor, rateDate: data.exchangeRateDate, expiresAt: data.expiresAt })
         return
       }
       if (data.priceKrw !== (displayPrice ?? summary.priceTotal)) {
-        setConfirmedCheckout({ url: data.checkoutUrl, price: data.priceKrw, fingerprint })
+        setConfirmedCheckout({ url: data.checkoutUrl, price: data.priceKrw, fingerprint, expiresAt: data.expiresAt })
         setError(`확정 금액은 ${krw(data.priceKrw)}입니다. 금액을 확인한 뒤 아래 버튼을 다시 눌러주세요.`)
         return
       }
@@ -702,10 +736,21 @@ export function ManuscriptStudio({ specs }: { specs: WizardSpec[] }) {
                   id="cover-img"
                   type="file"
                   accept="image/jpeg,image/png"
-                  onChange={(e) => setCoverImage(e.target.files?.[0] ?? null)}
+                  onChange={async (e) => {
+                    const input = e.target
+                    const picked = input.files?.[0]
+                    if (!picked) return setCoverImage(null)
+                    try {
+                      setCoverImage(await fitCoverImage(picked))
+                    } catch {
+                      input.value = ""
+                      setCoverImage(null)
+                      setError("표지 사진을 읽지 못했습니다. 다른 JPG·PNG 파일을 골라주세요.")
+                    }
+                  }}
                   className="block w-full text-sm text-text-gray file:mr-3 file:px-4 file:py-2 file:border file:border-white/20 file:bg-transparent file:text-white file:cursor-pointer hover:file:border-white/50"
                 />
-                <p className="text-xs text-text-gray">JPG · PNG, 8MB 이하. 인쇄 선명도를 위해 긴 변 2000px 이상을 권합니다.</p>
+                <p className="text-xs text-text-gray">JPG · PNG. 큰 사진은 자동으로 줄여 올립니다. 인쇄 선명도를 위해 긴 변 2000px 이상을 권합니다.</p>
               </div>
             )}
 

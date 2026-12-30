@@ -25,7 +25,8 @@ async function syncPayment(order: Order) {
   const { error } = await db().rpc("publishing_record_payment", {
     p_event_id: `reconcile-${createHash("sha256").update(JSON.stringify(payment)).digest("hex")}`, p_event: payment,
   })
-  if (error) throw new PaymentError(409, "결제 내역 대조 실패")
+  // P0001 is the function's own refusal and 22/23 are bad data; anything else is an outage worth retrying.
+  if (error) throw new PaymentError(/^(P0001|22|23)/.test(error.code ?? "") ? 409 : 502, "결제 내역 대조 실패")
 }
 
 /** Round-robin check for lost callbacks after successful fulfillment, including later refunds. */
@@ -35,6 +36,20 @@ export async function reconcileSubmittedOrder(): Promise<boolean> {
     .order("updated_at", { ascending: true }).limit(1).maybeSingle<Order>()
   if (error) throw new Error("Submitted order lookup failed")
   if (!order) return false
+  // Move it to the back of the queue first: an order that always fails must not block the others.
+  const { error: touchError } = await db().from("publishing_orders")
+    .update({ updated_at: new Date().toISOString() }).eq("id", order.id)
+  if (touchError) throw new Error("Reconciliation recording failed")
+  try {
+    await checkSubmittedOrder(order)
+  } catch (e) {
+    throw new Error(`Order ${order.id}: ${e instanceof Error ? e.message : "check failed"}`)
+  }
+  await runPaymentWork(order.id)
+  return true
+}
+
+async function checkSubmittedOrder(order: Order) {
   await syncPayment(order)
   const current = await getOrder(order.print_order_uid!)
   if (current.orderUid !== order.print_order_uid) throw new Error("Supplier identity mismatch")
@@ -43,11 +58,6 @@ export async function reconcileSubmittedOrder(): Promise<boolean> {
     p_event_name: "reconciliation", p_print_uid: order.print_order_uid, p_status: current.orderStatus,
   })
   if (eventError) throw new Error("Supplier snapshot recording failed")
-  const { error: touchError } = await db().from("publishing_orders")
-    .update({ updated_at: new Date().toISOString() }).eq("id", order.id)
-  if (touchError) throw new Error("Reconciliation recording failed")
-  await runPaymentWork(order.id)
-  return true
 }
 
 /** Durable order queue plus an atomic lease; after() is only a fast-path wakeup. */

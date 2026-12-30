@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
 
     // 책등 두께는 제작사가 계산한 값을 그대로 쓴다. 우리가 다시 계산하면 어긋난다.
     const size = await getCalculatedSize(spec.bookSpecUid, pages)
-    const result = await renderCover(size, spec.bleedMm, {
+    const result = await renderCover(size, spec, {
       title,
       authorName,
       publisher,

@@ -6,7 +6,7 @@ import { parseManuscriptFile } from "@/lib/publishing/manuscript"
 import { getPaymentProvider, PaymentError, assertPaymentEnvironment, paymentTestMode, type LineKind } from "@/lib/publishing/payment"
 import { estimateDeliveredPrice, hasBookPricing } from "@/lib/publishing/pricing"
 import { renderCover } from "@/lib/publishing/cover"
-import { listBookSpecs, getCalculatedSize, assertSupplierEnvironment } from "@/lib/publishing/sweetbook"
+import { canTypesetFor, listBookSpecs, getCalculatedSize, assertSupplierEnvironment } from "@/lib/publishing/sweetbook"
 import { typeset, type TextSize } from "@/lib/publishing/typeset"
 import { SITE_URL } from "@/lib/site-config"
 import { checkoutObservation } from "@/lib/publishing/checkout-observation"
@@ -134,7 +134,7 @@ async function prepareCheckout(req: NextRequest, observation: ReturnType<typeof 
     await assertSupplierEnvironment(testMode)
     const specs = await listBookSpecs()
     const spec = specs.find((s) => s.bookSpecUid === specUid)
-    if (!spec) return NextResponse.json({ error: "선택한 판형을 확인해주세요." }, { status: 400 })
+    if (!spec || !canTypesetFor(spec)) return NextResponse.json({ error: "선택한 판형을 확인해주세요." }, { status: 400 })
     if (!hasBookPricing(spec)) return NextResponse.json({ error: "제작 단가를 확인 중입니다. 잠시 후 다시 시도해주세요." }, { status: 503 })
 
     await observation.checkpoint("parse")
@@ -189,7 +189,7 @@ async function prepareCheckout(req: NextRequest, observation: ReturnType<typeof 
       await observation.checkpoint("cover")
       const size = await getCalculatedSize(spec.bookSpecUid, inner.pageCount)
       try {
-        await renderCover(size, spec.bleedMm, {
+        await renderCover(size, spec, {
           title, authorName, publisher: "생각을나누다", backText, theme: coverTheme,
           image: coverBuf, strictImage: true,
         })
@@ -244,7 +244,11 @@ async function prepareCheckout(req: NextRequest, observation: ReturnType<typeof 
     const reply = (quoted: Order) => NextResponse.json({ checkoutUrl: quoted.checkout_url, orderId: order.id, orderUrl,
       pageCount: project.page_count, priceKrw: order.price_krw, currency: quoted.payment_currency,
       totalMinor: quoted.expected_total_minor, exchangeRateKrwPerUsd: quoted.exchange_rate_krw_per_usd,
-      exchangeRateDate: quoted.exchange_rate_date })
+      exchangeRateDate: quoted.exchange_rate_date, expiresAt: quoted.checkout_expires_at })
+    // 링크가 만료되면 정리 작업이 미결제 주문을 취소한다. 확인할 결제가 없으니 새로 시작하게 한다.
+    if (order.status === "cancelled" && !order.payment_order_id) {
+      return NextResponse.json({ error: "결제 링크가 만료되었습니다. 새 주문을 시작해주세요.", orderUrl, restart: true }, { status: 409 })
+    }
     if (order.status !== "pending") {
       return NextResponse.json({ error: "기존 주문의 결제·제작 상태를 먼저 확인해주세요.", orderUrl, orderId: order.id }, { status: 409 })
     }

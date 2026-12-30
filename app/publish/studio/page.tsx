@@ -5,7 +5,7 @@ import { CustomCursor } from "@/components/custom-cursor"
 import { ManuscriptStudio } from "@/components/publish/manuscript-studio"
 import type { WizardSpec } from "@/components/publish/publish-wizard"
 import { PUBLISH_ENABLED, PUBLISH_ORDERS_ENABLED } from "@/lib/publishing/config"
-import { listBookSpecs } from "@/lib/publishing/sweetbook"
+import { canTypesetFor, listBookSpecs } from "@/lib/publishing/sweetbook"
 import { hasBookPricing } from "@/lib/publishing/pricing"
 
 export const metadata: Metadata = {
@@ -21,7 +21,7 @@ export default async function StudioPage() {
   let specs: WizardSpec[] = []
   try {
     const raw = await listBookSpecs()
-    specs = raw.filter(hasBookPricing).map((s) => ({
+    specs = raw.filter((s) => hasBookPricing(s) && canTypesetFor(s)).map((s) => ({
       bookSpecUid: s.bookSpecUid,
       name: s.name,
       innerTrimWidthMm: s.innerTrimWidthMm,
