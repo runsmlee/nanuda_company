@@ -558,6 +558,14 @@ test("archiving a QA checkout prevents reusing its formerly valid hosted payment
   assert.equal(response.status,409); assert.equal((await response.json()).restart,true)
   assert.equal(checkoutCalls,1)
 })
+test("a checkout whose link expired tells the author to start again", async () => {
+  const attempt=randomUUID()
+  const request=()=>new NextRequest("https://example.com/api/publish/checkout",{method:"POST",body:checkoutForm(attempt)})
+  assert.equal((await checkout.POST(request())).status,200)
+  sql(`update publishing_orders set status='cancelled' where id=${quote(attempt)}`)
+  const response=await checkout.POST(request())
+  assert.equal(response.status,409); assert.equal((await response.json()).restart,true)
+})
 test("USD checkout saves the exact preview and reuses its frozen FX quote on retry", async () => {
   const saved=globalThis.fetch, savedCurrency=process.env.LEMONSQUEEZY_STORE_CURRENCY
   let rateReads=0
@@ -677,6 +685,23 @@ test("lost refund callback after submission is recovered by scheduled reconcilia
   providerRefund=2_000_000
   assert.equal(await work.reconcileSubmittedOrder(),true)
   assert.equal(order().status,"refunded"); assert.equal(order().cancellation_status,"cancelled")
+})
+
+test("a payment provider outage is retried instead of ending the order", async () => {
+  const saved=globalThis.fetch
+  globalThis.fetch=(async()=>new Response("outage",{status:503})) as typeof fetch
+  try {
+    await assert.rejects(()=>payment.getPaymentProvider().getOrderEvent("123",id),(e: unknown)=>(e as {status:number}).status===502)
+  } finally {globalThis.fetch=saved}
+})
+test("an order that fails its check moves to the back of the queue", async () => {
+  await record(); await work.runPaymentWork(id)
+  sql(`update publishing_orders set updated_at='2026-01-01' where id=${quote(id)}`)
+  const saved=globalThis.fetch
+  globalThis.fetch=(async(input: RequestInfo | URL, init?: RequestInit)=>String(input).includes("api.lemonsqueezy.com")
+    ? new Response("outage",{status:503}) : saved(input,init)) as typeof fetch
+  try { await assert.rejects(()=>work.reconcileSubmittedOrder()) } finally {globalThis.fetch=saved}
+  assert.ok(new Date(String(order().updated_at)).getTime()>new Date("2026-06-01").getTime())
 })
 
 test("cancelled terminal state is never overwritten by a late print response", async () => {

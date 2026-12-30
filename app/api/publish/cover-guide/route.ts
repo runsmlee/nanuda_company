@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "판형을 찾을 수 없습니다." }, { status: 404 })
     }
 
-    const svg = coverGuideSvg(coverGeometry(size, spec.bleedMm), `${spec.name} ${pages}p`)
+    const svg = coverGuideSvg(coverGeometry(size, spec), `${spec.name} ${pages}p`)
     return new NextResponse(svg, {
       headers: {
         "Content-Type": "image/svg+xml; charset=utf-8",

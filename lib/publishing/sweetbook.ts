@@ -30,6 +30,14 @@ export interface BookSpec {
     lamination?: string
   }
   bleedMm: number
+  /** 하드커버 전용: 안으로 접히는 가장자리와 책등 옆 홈. */
+  caseWrapMarginMm?: number
+  hingeGapMm?: number
+}
+
+/** 레이플랫은 펼침면 PDF를 받는다. 우리 조판은 낱쪽만 만들어 결제 후 제작 접수가 거절된다. */
+export function canTypesetFor(spec: Pick<BookSpec, "bookSpecUid" | "bindingType">): boolean {
+  return !/layflat/i.test(`${spec.bindingType} ${spec.bookSpecUid}`)
 }
 
 export interface CalculatedSize {

@@ -54,14 +54,22 @@ export async function POST(req: NextRequest) {
     const { error: expireError } = await db().from("publishing_orders").update({ status: "cancelled" })
       .eq("status", "pending").is("archived_at", null).is("payment_order_id", null).lt("checkout_expires_at", new Date().toISOString())
     if (expireError) throw expireError
-    const processed = await runPaymentWork() || await reconcileSubmittedOrder()
+    // One failing order must not stop the file purge or hide the other alerts.
+    let processed = false
+    let workError: string | undefined
+    try {
+      processed = await runPaymentWork() || await reconcileSubmittedOrder()
+    } catch (e) {
+      workError = e instanceof Error ? e.message : "Order check failed"
+      console.error("[publish/reconcile]", workError)
+    }
     const purgedFiles = await purgeExpiredFiles()
     const { data: exceptions, count, error } = await db().from("publishing_orders").select("id, failure_reason, cancellation_status", { count: "exact" })
       .eq("review_required", true).is("archived_at", null)
     if (error) throw error
     const checkout = await checkoutMonitor()
     // A failed scheduled run is an operational alert; do not hide monetary exceptions behind 200.
-    return NextResponse.json({ processed, purgedFiles, reviewRequired: count, exceptions, checkout }, { status: count || checkout.alert ? 409 : 200,
+    return NextResponse.json({ processed, purgedFiles, reviewRequired: count, exceptions, checkout, workError }, { status: workError ? 500 : count || checkout.alert ? 409 : 200,
       headers: { "Cache-Control": "private, no-store" } })
   } catch {
     return NextResponse.json({ error: "Reconciliation failed" }, { status: 500 })

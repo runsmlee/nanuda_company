@@ -262,7 +262,8 @@ export class LemonSqueezyProvider implements PaymentProvider {
       headers: { Accept: "application/vnd.api+json", Authorization: `Bearer ${this.apiKey}` },
       cache: "no-store", signal: AbortSignal.timeout(15000),
     })
-    if (!res.ok) throw new PaymentError(res.status, "결제 내역 조회 실패")
+    // 결제사 장애(5xx)는 502로: 503은 재시도하지 않는 우리 쪽 설정 오류에 쓴다.
+    if (!res.ok) throw new PaymentError(res.status >= 500 ? 502 : res.status, "결제 내역 조회 실패")
     const body = await res.json()
     const attrs = body?.data?.attributes
     if (!attrs || String(body.data.id) !== providerOrderId) throw new PaymentError(502, "결제 내역 확인 실패")
